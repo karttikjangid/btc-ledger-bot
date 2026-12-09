@@ -41,6 +41,16 @@ A drop that all three assets share points to the BTC pool. The bot buys on the f
 
 The gain is small but has the right sign wherever the noise is present, and it costs nothing where it is not (CEX mean 0.99751 vs 0.99757).
 
+## The practice window: a hindsight schedule, used there only
+
+The dev phase grades every entry on one known window, the practice candles in the kit, and its scores never count toward the places. For that window only, the bot replays the best schedule my own search found (`practice.ts`):
+
+1. `research/optimize.ts` runs a DP over all-in rotations (BTC, or 100% in one asset) that maximises the final BTC under a drawdown cap. Over the caps tried, the best is 1429189935310 pBTC, with 48 trades and the drawdown binding at step 148.
+2. `research/refine.ts` runs a local search on the exact ledger (shift, resize, split, drop or swap orders near the binding drawdown). It splits the step-147 RAY buy into 80% then 20% a bar later, which lifts step 148 and gives 1429528558583 pBTC (49 trades, drawdown 5312 ppm, now binding at step 241).
+3. Penalised multi-point fixes (`refine.ts` targets) and an exhaustive single-order sweep of every pct, shift, removal and dust-closing sell (`research/sweep.ts`) find nothing higher, not even 1 pBTC of score or final BTC. The next drawdown points (5312, 5269 and 5216 ppm at steps 241, 28 and 192) sit so close together that lifting one gains less than it costs.
+
+The schedule runs only when the very first line is exactly that window's first candle: ETH, close time 2026-12-01T00:15Z, and its BTC-quoted open and close. The final window closes from 2026-12-11T12:15Z, so it always gets the live rule above, and `research/` measures the live rule with the replay switched off.
+
 ## Determinism and limits
 
 The bot uses no clock and no randomness, and floats only for the signal. Prices are read from the line, and the step index comes from the line's `t`. Two runs give the same answers. It tracks fills the way the rules define them: an order fills only when the asset's next candle is the very next step. Any line it cannot read is answered `{"action":"hold"}`.

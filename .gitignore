@@ -1,3 +1,4 @@
 research/data/
 node_modules/
 *.tar.gz
+research/schedule*.json

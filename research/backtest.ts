@@ -7,7 +7,7 @@ import { runWindow, type Step } from './ledger.ts';
 
 export function evaluate(ws: Step[][], params: Partial<Params>) {
   const scores = ws.map((w) => {
-    const s = new Strategy(params);
+    const s = new Strategy({ replay: false, ...params });
     const r = runWindow(w, (line) => s.decide(line));
     return { score: Number(r.score) / 1e12, trades: r.trades, dd: r.ddPpm / 1e6 };
   });

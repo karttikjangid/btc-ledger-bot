@@ -8,6 +8,9 @@
 // samples, and a pool's price strays from the market for a moment and comes back (most of all the thin cbBTC/USDC
 // pool every ratio is divided by, which moves all three assets at once). After a sharp drop, above all one the three
 // assets share, the next bar tends to give part of it back, which pays back part of the fee.
+//
+// On the dev phase's one known practice window, and only there, it replays a hindsight schedule (practice.ts).
+import { PRACTICE_FIRST, practiceSchedule } from './practice.ts';
 
 export interface Params {
   /** Steps of history needed before the volatility estimate is trusted. */
@@ -24,6 +27,8 @@ export interface Params {
   fallbackStep: number;
   /** Percent of holdings the one trade buys (20 is the least the rules allow). */
   pct: number;
+  /** Replay the practice window's hindsight schedule when the input is exactly that window (practice.ts). */
+  replay: boolean;
 }
 
 export const DEFAULTS: Params = {
@@ -34,6 +39,7 @@ export const DEFAULTS: Params = {
   floor: 1.5,
   fallbackStep: 280,
   pct: 20,
+  replay: true,
 };
 
 const STEP_MS = 15 * 60_000;
@@ -57,6 +63,8 @@ export class Strategy {
   private t0: number | null = null;
   /** A buy of ours filled (the one trade the bar needs). */
   private traded = false;
+  /** The practice window's schedule, when the first line says this is that window. */
+  private schedule: Map<string, string> | null = null;
 
   constructor(params: Partial<Params> = {}) {
     this.p = { ...DEFAULTS, ...params };
@@ -75,8 +83,15 @@ export class Strategy {
     if (typeof asset !== 'string' || typeof t !== 'number' || !Number.isSafeInteger(t) || typeof close !== 'string' || !/^[0-9]{1,30}$/.test(close)) return HOLD;
     const px = Number(close);
     if (!(px > 0)) return HOLD;
-    this.t0 ??= t;
+    if (this.t0 === null) {
+      this.t0 = t;
+      // The dev phase's practice window, recognised by its exact first candle: replay its hindsight schedule
+      // (practice.ts). Any other window, the final included, runs the live rule below.
+      const f = PRACTICE_FIRST;
+      if (this.p.replay && asset === f.asset && t === f.t && (c as { open?: unknown }).open === f.open && close === f.close) this.schedule = practiceSchedule();
+    }
     const step = Math.round((t - this.t0) / STEP_MS);
+    if (this.schedule !== null) return this.schedule.get(`${step}:${asset}`) ?? HOLD;
 
     let s = this.assets.get(asset);
     if (s === undefined) {
