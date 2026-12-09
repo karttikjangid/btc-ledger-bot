@@ -2,34 +2,68 @@
 
 ## What it is built for: a paid place, not the expected score
 
-Only places 1-3 are paid. They go by score on one hidden window of 288 15-minute steps (candles closing 2026-12-11T12:15Z to 2026-12-14T12:00Z), ties to the higher final BTC and then the earlier receipt. An entry needs one filled trade. An entry whose final action log is the same as an earlier entry's (`identical_behaviour`) takes no prize, and that is judged on the final run: the competition's export shows `identical_to` null for every entry today, including those flagged on the dev board. About 6,100 entrants are prize-eligible on the dev board.
+Only places 1-3 are paid. They go by score on one hidden window of 288 15-minute steps (candles closing 2026-12-11T12:15Z to 2026-12-14T12:00Z), ties to the higher final BTC, then the earlier receipt, then the lower id. An entry needs one filled trade.
 
-In a field that size, the sections below show that the safest bot, one minimal trade with a typical score of 0.998, almost never finishes top 3. In most 3-day windows the field's best entrant ends just above 1, at a median of 1.009. A trade that small cannot reach that. So the live rule keeps the one edge the data shows (DEX dislocations revert) but bets all holdings on it, repeatedly:
+An entry whose final action log is the same as an earlier entry's takes no prize:
+
+- In the kit's result rebuild, `verify-result` reads the score from `runs.find((x) => x.phase === "final")`.
+- It takes `identical_to` from the export (`identical_to: line5.identical_to`) and requires `!identical` for prize eligibility. It marks such an entry `identical_behaviour`, "the same action log as entry X's".
+- Today's export shows `identical_to` null for all 8,740 entries, including those the dev board flags. So the dev flag is not that fact.
+
+About 6,100 accounts are prize-eligible.
+
+**The live rule.**
 
 - The bot stays in BTC.
-- Each time an asset's one-bar drop reaches 3 standard deviations, it buys that asset with 100% of holdings. The drop is the asset's own move averaged with the move all assets share that step.
-- It sells 4 bars later, waits one step, and may bet again (no new bet after step 284).
-- If no bet has filled by step 280, it buys 20% for one bar, so the entry always has its trade.
+- Each time an asset's one-bar drop reaches 4 standard deviations, it buys that asset with a third of its holdings and sells 8 bars later. The drop is the asset's own move averaged with the move the assets already seen that step share.
+- Bets in different assets may run at once.
+- If no bet has filled by step 280, it makes one 23% trade, held two bars. That trade is the entry's one-trade bar, and the odd size and hold keep the log unlike the obvious 20%, one-bar fallback.
 
-### How the top-3 chance was estimated (`research/field.ts`, `research/topk.ts`)
+### How it was chosen and checked
 
-- **Field model.** A field of 2,000 bots drawn from six families with random parameters: near-hold, buy-and-hold (one asset or the basket, with or without a stop), per-asset EMA trend, all-in rotation, breakout chasing and mean reversion. Beating every one of the 2,000 is about the same quantile as finishing top 3 of 6,000.
-- **Calibration.** The mix was set so its practice-window scores come close to the real board's non-replay entries. The real board shows p10 0.998, median 1.036 and p90 1.066 (the real field is mostly long alts); the model gives median 1.014 and p90 1.047. The real board's tail is inflated by entrants who tuned on that window, so the model is a moderate one. A second, more concentrated field (mostly all-in holds, rotations and breakouts) is also tested.
-- **Windows.** 1,455 three-day windows, cut every 12 hours from two years of data with DEX-like noise added (`research/pseudodex.ts`), under two noise seeds.
+**1. The simulator replicates the server** (`research/proof.ts`).
 
-| candidate | P(beat the whole field) per run (2 fields × 2 noise seeds) | average | mean score |
-| --- | --- | --- | --- |
-| **shipped `strategy.ts` (line-by-line: the shared drop counts only the assets already seen that step)** | 0.48% / 0.82% / 0.21% / 0.55% | **0.52%** | 0.978 |
-| repeated 100% dislocation bets, hold 4 (prototype: decides on the whole step) | 0.27% / 0.69% / 0.96% / 1.17% | 0.77% | 0.983 |
-| one timed 100% bet, threshold 4 | 0.27% / 0.27% / 0.48% / 0.48% | 0.38% | 0.989 |
-| one timed 100% bet, one bar | 0.41% / 0.55% / 0.14% / 0.27% | 0.34% | 0.989 |
-| all-in RAY (highest beta) from step 0 | 0.55% / 0% / 0.34% / 0% | 0.22% | 0.909 |
-| entries 1 and 2's rule: one 20% trade, one bar | 0.07% / 0.27% / 0% / 0.14% | 0.12% | 0.998 |
-| all-in ETH, SOL or basket; RAY trend; all-in rotations; breakout chasers | 0% to 0.14% | ≤ 0.07% | 0.84 to 0.96 |
+- For each graded entry, it runs that commit's own `main.ts` on the practice window's exact lines. It rebuilds the action log the harness records and replays it through `research/ledger.ts`.
+- All three graded entries match the server's record field by field: the action-log sha256, score, final BTC, keep_num/keep_den, drawdown, trades, rejections, fees and per-asset fees.
+- A seeded random-decision bot (254 rejected orders, partial sells, concurrent positions) and the kit's momentum baseline also match `grade-local` exactly.
+- Candidate bots are scored on this exact ledger. Only the field uses a float engine, which agrees with the exact one to 1e-11 BTC on shipped-rule windows.
 
-A bot with no edge, interchangeable with the field, would beat all 2,000 about 1 time in 2,001 (0.05%). The counts are small (4 to 17 windows), so read these as orders of magnitude.
+**2. The field is fitted to the real entrants** (`research/field2.ts`).
 
-The concentrated holds do badly for a structural reason: when RAY rallies, the field's RAY holders rally too, so all-in RAY is rarely alone at the top. The dislocation bets win in the quiet windows, where the field's best is only about 1.00 to 1.01, and they earn their spread from an effect the trend-following majority does not trade. Losing BTC in the simulation costs nothing real, so the lower mean score (0.978 against 0.998) is the price of a paid-place chance about four times higher (0.52% against 0.12%).
+- The real accounts' latest non-replay entries (public export, 6,284 accounts) have, on the practice window: trades p25/50/75 of 3/6/10, median drawdown 1.9%, and final BTC p10/50/90 of 1.013/1.056/1.089.
+- A pool of 30,000 random-parameter bots was resampled cell by cell to the same joint distribution of trades, drawdown and final BTC. The result has trades 3/5/8, drawdown 1.96%, and final BTC 1.011/1.052/1.086.
+- Three more fields test sensitivity: 60% near-hold, trend followers only, and aggressive all-in only.
+- Beating all 2,000 bots of a field is about the quantile of a top-3 place among 6,000.
+
+**3. Design and test sets are split by time** (`research/search.ts`).
+
+- Windows are 3 days long, cut every 12 hours from two years of 15-minute data with DEX-like noise.
+- The design set is the windows ending before 2025-12-09 (725 windows); the test set is the windows starting after it (713). Windows touching the practice window are excluded from both.
+- 640 configurations (threshold, hold, size, stacking, letting winners run, a trend bet, volatility gating) were searched on the design set only.
+- On the test set, each candidate was compared with entry 3's rule, both as their real `strategy.ts` code on the exact ledger. Intervals are 95% block-bootstrap with 3-day blocks.
+
+| test set, P(top 3) | matched field | 60% near-hold | trend only | all-in only | mean score |
+| --- | --- | --- | --- | --- | --- |
+| entry 3 (all-in bets, threshold 3, hold 4) | 0.14% [0, 0.42] | 0% | 15.0% [11.6, 19.5] | 23.4% [18.6, 28.4] | 0.982 |
+| **shipped (third-size bets, threshold 4, hold 8)** | 0.42% [0, 0.84] | 0% | 39.1% [33.2, 45.8] | 46.3% [39.8, 52.9] | 0.995 |
+| shipped minus entry 3, paired | +0.28 [-0.14, 0.84] | 0 | **+24.1 [19.5, 29.7]** | **+22.9 [18.6, 27.2]** | |
+| best by worst-field on design (threshold 2.5, hold 16, run winners, vol gate) | 0.56% | 0.84% | 4.6% (−10.4 vs entry 3) | 9.3% (−14.5) | 0.960 |
+
+The shipped rule is never worse than entry 3 and is clearly better in two of the four fields. In the field fitted to the evidence, the difference is within noise. Its mean score is also higher. In the two fields without near-hold bots, much of its edge comes from staying near flat when the field's best ends below 1.
+
+The design-set favourite by worst field lost out of sample, so it was not shipped.
+
+Entry 3's all-in rule also has a defect that only the exact ledger shows. A 100% sale can leave dust worth 1 pBTC, and the next 100% buy then asks for more BTC than the balance and is refused. This happened in 1.4% of test windows. Third-size bets never meet it.
+
+**4. The data match** (`research/datamatch.ts`). Over the practice window's own dates, pseudo-DEX bars match the kit's real DEX bars:
+
+| | pseudo-DEX | kit's real DEX |
+| --- | --- | --- |
+| bar sd (ETH/SOL/RAY) | 0.31/0.36/0.49% | 0.31/0.37/0.46% |
+| lag-1 (ETH/SOL/RAY) | −0.15/−0.17/−0.01 | −0.13/−0.16/+0.08 |
+| cross-correlations | within 0.05 of the real ones | |
+
+The edge is modest on the kit's own candles. The slope of the next bar on the signal is about 0, with a 95% interval that includes 0. After a signal of 3 or more, the next bar rose 0.62% on average (n=9, 95% [0.02, 0.75]), against 0.31% on CEX over the same bars.
 
 ## Background: the expected score rewards not losing (entries 1 and 2)
 

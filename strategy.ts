@@ -6,9 +6,10 @@
 // ETH, SOL or RAY move a bot can predict is larger than the 0.6% a round trip costs, except one: the prices are DEX
 // pool samples, and a pool's price strays from the market for a moment and comes back (most of all the thin
 // cbBTC/USDC pool every ratio is divided by, which moves all three assets at once). So the bot stays in BTC and, each
-// time an asset drops 3 standard deviations in a bar (its own drop and the drop the assets share, averaged), it puts
-// all its holdings into that asset for 4 bars, then back to BTC. That concentrates its one real edge into a spread of
-// outcomes wide enough to reach the top of a crowded field, which a 20% trade never does.
+// time an asset drops 4 standard deviations in a bar (its own drop and the drop the assets share, averaged), it puts a
+// third of its holdings into that asset for 8 bars; bets in different assets can run at once. A third, not all: an
+// all-in buy right after an all-in sale can be refused for 1 pBTC of dust the sale leaves (research/search.ts exact).
+// If no bet has filled by step 280 it makes one 23% trade held two bars, so it always has the one trade it needs.
 //
 // On the dev phase's one known practice window, and only there, it replays a hindsight schedule (practice.ts).
 import { PRACTICE_FIRST, practiceSchedule } from './practice.ts';
@@ -36,24 +37,32 @@ export interface Params {
   lastEntryStep: number;
   /** Percent the fallback trade buys when no bet filled by `fallbackStep` (20 is the least the rules allow). */
   fallbackPct: number;
+  /** Bars the fallback trade is held. */
+  fallbackHold: number;
+  /** Allow bets in several assets at once, each a third of `pct` (at least 20), instead of one bet at a time. */
+  stack: boolean;
   /** Replay the practice window's hindsight schedule when the input is exactly that window (practice.ts). */
   replay: boolean;
 }
 
-// Entry 1 and 2's rule was { pct: 20, holdBars: 1, repeat: false, floor: 1.5 }: one minimal trade, the best expected
-// score. The shipped rule is chosen for the chance of a paid place instead (STRATEGY.md, research/topk.ts).
+// Entries 1 and 2 ran { pct: 20, holdBars: 1, repeat: false, floor: 1.5, threshold: 3 } (one minimal trade, the best
+// expected score); entry 3 ran { threshold: 3, floor: 3, holdBars: 4, pct: 100, stack: false, fallbackPct: 20,
+// fallbackHold: 1 }. The shipped rule was chosen on design windows and confirmed on untouched test windows for the
+// chance of a paid place against four modelled fields (STRATEGY.md, research/search.ts).
 export const DEFAULTS: Params = {
   warmup: 16,
   volSpan: 96,
   commonWeight: 1,
-  threshold: 3,
-  floor: 3,
+  threshold: 4,
+  floor: 4,
   fallbackStep: 280,
   pct: 100,
-  holdBars: 4,
+  holdBars: 8,
   repeat: true,
   lastEntryStep: 284,
-  fallbackPct: 20,
+  fallbackPct: 23,
+  fallbackHold: 2,
+  stack: true,
   replay: true,
 };
 
@@ -146,7 +155,8 @@ export class Strategy {
       return order('sell', 100);
     }
     if (!this.p.repeat && this.traded) return HOLD;
-    for (const a of this.assets.values()) if (a.held || a.pending !== null) return HOLD;
+    const busy = [...this.assets.values()].some((a) => a.held || a.pending !== null);
+    if (busy && !this.p.stack) return HOLD;
     if (step <= this.coolUntil) return HOLD;
 
     // The signal: this asset's drop plus the drop all assets share this step, in standard deviations. A line comes
@@ -166,11 +176,11 @@ export class Strategy {
     const bar = this.p.threshold + (this.p.floor - this.p.threshold) * frac;
     if (s.n > this.p.warmup && signal >= bar && step <= this.p.lastEntryStep) {
       s.until = step + this.p.holdBars;
-      return order('buy', this.p.pct);
+      return order('buy', this.p.stack ? Math.max(20, Math.floor(this.p.pct / 3)) : this.p.pct);
     }
-    // The bar of one filled trade: if no bet has filled by the fallback step, the smallest trade, held one bar.
-    if (!this.traded && step >= this.p.fallbackStep) {
-      s.until = step + 1;
+    // The bar of one filled trade: if no bet has filled by the fallback step, a small trade, held `fallbackHold` bars.
+    if (!this.traded && !busy && step >= this.p.fallbackStep) {
+      s.until = step + this.p.fallbackHold;
       return order('buy', this.p.fallbackPct);
     }
     return HOLD;

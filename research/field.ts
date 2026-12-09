@@ -44,6 +44,9 @@ export interface Ctx {
   mem: Record<string, any>;
 }
 
+/** The last run's details (trades filled, final BTC, 1 - worst drawdown), set by run(). */
+export const lastRun = { trades: 0, final: 1, keep: 1 };
+
 /** Runs one bot on one window: returns its score, or -1 when it never traded. */
 export function run(w: Win, bot: Bot): number {
   const ctx: Ctx = { q: new Float64Array(NA), btc: 1, equity: 1, orders: [], mem: {} };
@@ -98,6 +101,9 @@ export function run(w: Win, bot: Bot): number {
   for (let a = 0; a < NA; a++) F += ctx.q[a]! * w.c[a]![last]! * 0.997;
   if (F > peak) peak = F;
   if (F / peak < keep) keep = F / peak;
+  lastRun.trades = trades;
+  lastRun.final = F;
+  lastRun.keep = keep;
   return trades > 0 ? F * keep : -1;
 }
 
