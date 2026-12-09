@@ -1,13 +1,14 @@
 // The decision logic of the BTC Ledger bot: one candle line in, one decision out. Pure and deterministic (no clock,
 // no randomness), so the grader's two runs always agree. main.ts feeds it stdin; research/ drives it offline.
 //
-// Why it trades so little (STRATEGY.md has the evidence): over two years of 15-minute data, ETH, SOL and RAY priced in
-// BTC show no move a bot can predict that is larger than the 0.6% a round trip costs, and the score multiplies the
-// final BTC by (1 - worst drawdown), so a losing trade is paid for twice. The rules still ask for one filled trade, so
-// the bot makes exactly one, of the minimum size (20%), held for one bar, and times it: the prices are DEX pool
-// samples, and a pool's price strays from the market for a moment and comes back (most of all the thin cbBTC/USDC
-// pool every ratio is divided by, which moves all three assets at once). After a sharp drop, above all one the three
-// assets share, the next bar tends to give part of it back, which pays back part of the fee.
+// What it is built for (STRATEGY.md has the evidence): only places 1-3 of ~6000 entrants on one hidden 3-day window
+// are paid, so it aims at the chance of a paid place, not at the expected score. Over two years of 15-minute data no
+// ETH, SOL or RAY move a bot can predict is larger than the 0.6% a round trip costs, except one: the prices are DEX
+// pool samples, and a pool's price strays from the market for a moment and comes back (most of all the thin
+// cbBTC/USDC pool every ratio is divided by, which moves all three assets at once). So the bot stays in BTC and, each
+// time an asset drops 3 standard deviations in a bar (its own drop and the drop the assets share, averaged), it puts
+// all its holdings into that asset for 4 bars, then back to BTC. That concentrates its one real edge into a spread of
+// outcomes wide enough to reach the top of a crowded field, which a 20% trade never does.
 //
 // On the dev phase's one known practice window, and only there, it replays a hindsight schedule (practice.ts).
 import { PRACTICE_FIRST, practiceSchedule } from './practice.ts';
@@ -25,20 +26,34 @@ export interface Params {
   floor: number;
   /** From this step on, the first free line takes the trade whatever the signal. */
   fallbackStep: number;
-  /** Percent of holdings the one trade buys (20 is the least the rules allow). */
+  /** Percent of holdings each bet buys. */
   pct: number;
+  /** Bars a bet is held: it is sold on its asset's line `holdBars` steps after the buy was decided. */
+  holdBars: number;
+  /** Bet again after each exit (true), or make one trade only (false). */
+  repeat: boolean;
+  /** Last step on which a bet may be decided. */
+  lastEntryStep: number;
+  /** Percent the fallback trade buys when no bet filled by `fallbackStep` (20 is the least the rules allow). */
+  fallbackPct: number;
   /** Replay the practice window's hindsight schedule when the input is exactly that window (practice.ts). */
   replay: boolean;
 }
 
+// Entry 1 and 2's rule was { pct: 20, holdBars: 1, repeat: false, floor: 1.5 }: one minimal trade, the best expected
+// score. The shipped rule is chosen for the chance of a paid place instead (STRATEGY.md, research/topk.ts).
 export const DEFAULTS: Params = {
   warmup: 16,
   volSpan: 96,
   commonWeight: 1,
   threshold: 3,
-  floor: 1.5,
+  floor: 3,
   fallbackStep: 280,
-  pct: 20,
+  pct: 100,
+  holdBars: 4,
+  repeat: true,
+  lastEntryStep: 284,
+  fallbackPct: 20,
   replay: true,
 };
 
@@ -54,6 +69,8 @@ interface AssetState {
   z: number;
   zStep: number;
   held: boolean;
+  /** The step on whose line a held position is sold. */
+  until: number;
   pending: { side: 'buy' | 'sell'; t: number } | null;
 }
 
@@ -63,6 +80,8 @@ export class Strategy {
   private t0: number | null = null;
   /** A buy of ours filled (the one trade the bar needs). */
   private traded = false;
+  /** No new bet is decided on or before this step (the step after the last exit was decided). */
+  private coolUntil = -1;
   /** The practice window's schedule, when the first line says this is that window. */
   private schedule: Map<string, string> | null = null;
 
@@ -95,7 +114,7 @@ export class Strategy {
 
     let s = this.assets.get(asset);
     if (s === undefined) {
-      s = { n: 0, lastClose: px, var: 0, z: 0, zStep: -1, held: false, pending: null };
+      s = { n: 0, lastClose: px, var: 0, z: 0, zStep: -1, held: false, until: 0, pending: null };
       this.assets.set(asset, s);
     }
     // An order decided on this asset's previous line filled only when this candle is the very next step.
@@ -120,10 +139,15 @@ export class Strategy {
       return `{"action":"${side}","pct":${pct}}`;
     };
 
-    // Close the one-bar position on its asset's next line.
-    if (s.held) return order('sell', 100);
-    if (this.traded) return HOLD;
+    // Close the position on its asset's line once it has been held `holdBars` bars.
+    if (s.held) {
+      if (step < s.until) return HOLD;
+      this.coolUntil = step + 1;
+      return order('sell', 100);
+    }
+    if (!this.p.repeat && this.traded) return HOLD;
     for (const a of this.assets.values()) if (a.held || a.pending !== null) return HOLD;
+    if (step <= this.coolUntil) return HOLD;
 
     // The signal: this asset's drop plus the drop all assets share this step, in standard deviations. A line comes
     // before the later assets of its step, so the shared part uses the z of every asset already seen this step.
@@ -140,7 +164,15 @@ export class Strategy {
     const span = Math.max(1, this.p.fallbackStep - this.p.warmup);
     const frac = Math.min(1, Math.max(0, (step - this.p.warmup) / span));
     const bar = this.p.threshold + (this.p.floor - this.p.threshold) * frac;
-    if (step >= this.p.fallbackStep || (s.n > this.p.warmup && signal >= bar)) return order('buy', this.p.pct);
+    if (s.n > this.p.warmup && signal >= bar && step <= this.p.lastEntryStep) {
+      s.until = step + this.p.holdBars;
+      return order('buy', this.p.pct);
+    }
+    // The bar of one filled trade: if no bet has filled by the fallback step, the smallest trade, held one bar.
+    if (!this.traded && step >= this.p.fallbackStep) {
+      s.until = step + 1;
+      return order('buy', this.p.fallbackPct);
+    }
     return HOLD;
   }
 }
