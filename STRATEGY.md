@@ -19,7 +19,8 @@ In a field that size, the sections below show that the safest bot, one minimal t
 
 | candidate | P(beat the whole field) per run (2 fields × 2 noise seeds) | average | mean score |
 | --- | --- | --- | --- |
-| **repeated 100% dislocation bets, hold 4 (prototype of the shipped rule)** | 0.27% / 0.69% / 0.96% / 1.17% | **0.77%** | 0.983 |
+| **shipped `strategy.ts` (line-by-line: the shared drop counts only the assets already seen that step)** | 0.48% / 0.82% / 0.21% / 0.55% | **0.52%** | 0.978 |
+| repeated 100% dislocation bets, hold 4 (prototype: decides on the whole step) | 0.27% / 0.69% / 0.96% / 1.17% | 0.77% | 0.983 |
 | one timed 100% bet, threshold 4 | 0.27% / 0.27% / 0.48% / 0.48% | 0.38% | 0.989 |
 | one timed 100% bet, one bar | 0.41% / 0.55% / 0.14% / 0.27% | 0.34% | 0.989 |
 | all-in RAY (highest beta) from step 0 | 0.55% / 0% / 0.34% / 0% | 0.22% | 0.909 |
@@ -28,7 +29,7 @@ In a field that size, the sections below show that the safest bot, one minimal t
 
 A bot with no edge, interchangeable with the field, would beat all 2,000 about 1 time in 2,001 (0.05%). The counts are small (4 to 17 windows), so read these as orders of magnitude.
 
-The concentrated holds do badly for a structural reason: when RAY rallies, the field's RAY holders rally too, so all-in RAY is rarely alone at the top. The dislocation bets win in the quiet windows, where the field's best is only about 1.00 to 1.01, and they earn their spread from an effect the trend-following majority does not trade. Losing BTC in the simulation costs nothing real, so the lower mean score (0.983 against 0.998) is the price of a paid-place chance about six times higher.
+The concentrated holds do badly for a structural reason: when RAY rallies, the field's RAY holders rally too, so all-in RAY is rarely alone at the top. The dislocation bets win in the quiet windows, where the field's best is only about 1.00 to 1.01, and they earn their spread from an effect the trend-following majority does not trade. Losing BTC in the simulation costs nothing real, so the lower mean score (0.978 against 0.998) is the price of a paid-place chance about four times higher (0.52% against 0.12%).
 
 ## Background: the expected score rewards not losing (entries 1 and 2)
 
